@@ -79,10 +79,19 @@ if [[ -d "$DIAGRAMS" ]]; then
   while IFS= read -r f; do SOURCES+=("$f"); done \
     < <(find "$DIAGRAMS" -maxdepth 1 -name '[DF][0-9]*.svg' | sort)
 fi
+# Code-block grammars colour the code, so an edit to one is an edit to the deck.
+SYNDIR=""
+if [[ -n "${SLIDES_SYNTAX_DIR:-}" ]]; then
+  SYNDIR="$(abs "$SLIDES_SYNTAX_DIR")"
+  [[ -d "$SYNDIR" ]] || { echo "build-deck.sh: SLIDES_SYNTAX_DIR $SYNDIR is not a directory" >&2; exit 1; }
+  while IFS= read -r f; do SOURCES+=("$f"); done \
+    < <(find "$SYNDIR" -maxdepth 1 -name '*.xml' | sort)
+fi
 # The hash is tagged with the engine. The keys are the ones build-slides.sh and build-pptx.sh
 # use, so without the tag their output from the same source would read as current here, and the
 # beamer PDF would be kept as if it were this one.
-HASH="$(printf '%s build-deck\n' "$(cache_hash "${SOURCES[@]}")" | sha256sum | cut -d' ' -f1)"
+HASH="$(printf '%s build-deck %s\n' "$(cache_hash "${SOURCES[@]}")" "${SLIDES_HIGHLIGHT_STYLE:-}" \
+  | sha256sum | cut -d' ' -f1)"
 # The three outputs are made together; all three must be current to skip.
 if (( ! FORCE )); then
   cache_init "$PPTX_DIR"
@@ -99,6 +108,7 @@ fi
 PPTX="${NAME}_$STAMP.pptx"
 DECK_TITLE="${SLIDES_TITLE:-$NAME}" DECK_SUBTITLE="${SLIDES_SUBTITLE:-}" \
 DECK_AUTHOR="${SLIDES_AUTHOR:-}" DECK_DATE="${SLIDES_DATE:-$(date +'%B %Y')}" \
+DECK_SYNTAX_DIR="$SYNDIR" DECK_HIGHLIGHT_STYLE="${SLIDES_HIGHLIGHT_STYLE:-}" \
   python3 "$PKG/lib/deck.py" "$SRC" "$TMP/$PPTX" "$DIAGRAMS"
 
 # LibreOffice gets a profile of its own: a desktop session holding the default profile would

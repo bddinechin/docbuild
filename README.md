@@ -140,12 +140,14 @@ become a real PowerPoint object — so a house template can restyle them. `lib/s
 the SVG subset the diagrams use and raises on anything else, so an unsupported construct fails
 the build rather than silently vanishing from the slide.
 
-Code excerpts are **syntax-coloured** in both outputs when the fence names a language
+Code excerpts are **syntax-coloured** by all three deck builders when the fence names a language
 (```` ```c ````). pandoc knows a few hundred; for one it does not (an ISA's assembly, an MLIR
 dialect) put a KDE syntax definition in a directory and name it in `SLIDES_SYNTAX_DIR`, and a
 fence tagged with the definition's lowercased `name` picks it up. `SLIDES_HIGHLIGHT_STYLE` picks
 the palette (pandoc's `--highlight-style`, default `pygments`). In the PowerPoint build each token
 stays its own run with its own colour and weight, at the size the code box is fitted to.
+`build-deck.sh` colours the code on the slides and sets code in the speaker notes plain, among
+the prose.
 
 ### The default: `build-deck.sh`
 
@@ -172,8 +174,7 @@ Its outputs replace the older builders', under the same names and in the same pl
 change to `sendable_map`. Set `DECK_OUTDIR` to keep all three in one directory of their own
 instead, to compare with a beamer build for instance; `sendable.sh` then looks there first. The
 cache entries are tagged with the engine, so a beamer PDF built from the same source is never
-taken for this one — but running an older builder does overwrite these outputs. Not yet done: syntax colouring of code
-blocks, which `build-pptx.sh` has.
+taken for this one — but running an older builder does overwrite these outputs.
 
 ## Circulating a document
 

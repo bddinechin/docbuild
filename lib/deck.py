@@ -16,9 +16,13 @@ PowerPoint and LibreOffice then have no layout decision left to disagree about, 
 LibreOffice exports from the .pptx is the slide PowerPoint shows.
 
 Environment: DECK_TITLE, DECK_SUBTITLE, DECK_AUTHOR, DECK_DATE for the title slide and footer.
+DECK_SYNTAX_DIR, a directory of KDE syntax definitions, and DECK_HIGHLIGHT_STYLE, a pandoc
+highlight style, colour the code blocks on the slides: pandoc tokenizes them and each token keeps
+its colour, weight and slant, at the size the code box is fitted to.
 """
 
 import json
+from html.parser import HTMLParser
 import os
 import re
 import subprocess
@@ -334,8 +338,101 @@ class Bullets:
         return h
 
 
+# ---------------------------------------------------------------------------------------------
+# Syntax colouring. pandoc tokenizes; its HTML writer marks each token with a short class, and the
+# style it prints as JSON says what each token type looks like. HIGHLIGHT maps (language, text) of
+# a code block to its lines, each a list of (text, style-or-None).
+
+HIGHLIGHT = {}
+TOKEN_CLASS = {
+    "kw": "Keyword", "dt": "DataType", "dv": "DecVal", "bn": "BaseN", "fl": "Float",
+    "ch": "Char", "st": "String", "co": "Comment", "ot": "Other", "al": "Alert",
+    "fu": "Function", "er": "Error", "wa": "Warning", "cn": "Constant", "sc": "SpecialChar",
+    "vs": "VerbatimString", "ss": "SpecialString", "im": "Import", "va": "Variable",
+    "cf": "ControlFlow", "op": "Operator", "bu": "BuiltIn", "ex": "Extension",
+    "pp": "Preprocessor", "at": "Attribute", "do": "Documentation", "an": "Annotation",
+    "cv": "CommentVar", "in": "Information",
+}
+
+
+class _Tokens(HTMLParser):
+    """The lines of every <code> element of pandoc's HTML, as (text, token class) pieces."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.blocks, self.cls, self.code = [], [], False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "code":
+            self.code = True
+            self.blocks.append([[]])
+        elif tag == "span" and self.code:
+            self.cls.append(dict(attrs).get("class"))
+
+    def handle_endtag(self, tag):
+        if tag == "code":
+            self.code = False
+        elif tag == "span" and self.code and self.cls:
+            self.cls.pop()
+
+    def handle_data(self, data):
+        if not self.code:
+            return
+        cls = next((c for c in reversed(self.cls) if c), None)
+        for i, piece in enumerate(data.split("\n")):
+            if i:
+                self.blocks[-1].append([])
+            if piece:
+                self.blocks[-1][-1].append((piece, cls))
+
+
+def highlight(codeblocks, api):
+    """Tokenize the code blocks [(language, text)] in one pandoc call and fill HIGHLIGHT."""
+    syndir = os.environ.get("DECK_SYNTAX_DIR", "")
+    style = os.environ.get("DECK_HIGHLIGHT_STYLE", "") or "pygments"
+    todo = sorted(set(codeblocks))
+    if not todo:
+        return
+    args = ["pandoc", "-f", "json", "-t", "html", f"--highlight-style={style}"]
+    if syndir and os.path.isdir(syndir):
+        args += [f"--syntax-definition={os.path.join(syndir, f)}"
+                 for f in sorted(os.listdir(syndir)) if f.endswith(".xml")]
+    doc = {"pandoc-api-version": api, "meta": {},
+           "blocks": [{"t": "CodeBlock", "c": [["", [lang], []], text]} for lang, text in todo]}
+    html = subprocess.run(args, input=json.dumps(doc), capture_output=True, text=True,
+                          check=True).stdout
+    styles = json.loads(subprocess.run(["pandoc", f"--print-highlight-style={style}"],
+                                       capture_output=True, text=True,
+                                       check=True).stdout)["text-styles"]
+    parser = _Tokens()
+    parser.feed(html)
+    if len(parser.blocks) != len(todo):
+        print(f"deck.py: highlighting returned {len(parser.blocks)} blocks for {len(todo)}; "
+              "code left uncoloured", file=sys.stderr)
+        return
+    for key, lines in zip(todo, parser.blocks):
+        if not any(c for ln in lines for _, c in ln):
+            continue                      # a language pandoc does not know: leave it plain
+        HIGHLIGHT[key] = [[(t, styles.get(TOKEN_CLASS.get(c, ""))) for t, c in ln]
+                          for ln in lines]
+
+
+def _code_blocks(node):
+    """Every (language, text) of the classed code blocks under a pandoc AST node, at any depth."""
+    if isinstance(node, dict):
+        if node.get("t") == "CodeBlock":
+            if node["c"][0][1]:
+                yield (node["c"][0][1][0], node["c"][1])
+        else:
+            yield from _code_blocks(node.get("c"))
+    elif isinstance(node, list):
+        for x in node:
+            yield from _code_blocks(x)
+
+
 class Code:
-    def __init__(self, text):
+    def __init__(self, text, lang=""):
+        self.tokens = HIGHLIGHT.get((lang, text))
         self.lines = text.rstrip("\n").split("\n")
         self.cols = max((len(ln.expandtabs(8)) for ln in self.lines), default=1)
 
@@ -367,9 +464,25 @@ class Code:
             p.alignment = PP_ALIGN.LEFT
             p.line_spacing = Pt(round(s * 1.12, 1))
             p.space_after = Pt(0)
-            run = p.add_run()
-            run.text = ln.expandtabs(8) or " "
-            run.font.name, run.font.size, run.font.color.rgb = MONO, Pt(round(s * 2) / 2), INK
+            pieces = (self.tokens[i] if self.tokens and i < len(self.tokens)
+                      else [(ln, None)])
+            if not any(t for t, _ in pieces):
+                pieces = [(" ", None)]
+            col = 0
+            for text, style in pieces:
+                exp = text.expandtabs(8)
+                if "\t" in text:         # tab stops are columns of the line, not of the token
+                    exp = (" " * col + text).expandtabs(8)[col:]
+                col += len(exp)
+                run = p.add_run()
+                run.text = exp
+                f = run.font
+                f.name, f.size, f.color.rgb = MONO, Pt(round(s * 2) / 2), INK
+                if style:
+                    if style.get("text-color"):
+                        f.color.rgb = RGBColor.from_string(style["text-color"].lstrip("#"))
+                    f.bold = bool(style.get("bold")) or None
+                    f.italic = bool(style.get("italic")) or None
         return h
 
 
@@ -536,7 +649,7 @@ def blocks_to_body(blocks):
             pending.append((-1, runs_of(c)))
         elif t == "CodeBlock":
             flush()
-            body.append(Code(c[1]))
+            body.append(Code(c[1], c[0][1][0] if c[0][1] else ""))
         elif t == "Table":
             flush()
             body.append(table_of(c))
@@ -822,6 +935,9 @@ def parse(src):
                      if d["t"] == "Div" and d["c"][0][1]}
             slides.append(("slide", titles[int(kv["idx"])], kv.get("diag", ""), parts.get("on", []),
                            parts.get("notes", [])))
+    # Only the slides' own code is coloured; in the notes it is set plain, among the prose.
+    highlight(list(_code_blocks([sl[3] for sl in slides if sl[0] == "slide"])),
+              ast["pandoc-api-version"])
     return slides
 
 
