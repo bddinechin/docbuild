@@ -289,13 +289,19 @@ def textbox(slide, x, y, w, h, inset=(0, 0, 0, 0), anchor=MSO_ANCHOR.TOP):
     return tb, tf
 
 
+def title_runs(text, bold=True):
+    """A heading's text as runs: `backticked` spans are code, as they are in the body."""
+    return [Run(piece, bold=bold, code=bool(i % 2))
+            for i, piece in enumerate(text.split("`")) if piece]
+
+
 def simple_text(slide, text, x, y, w, h, size, color=INK, bold=False, align=PP_ALIGN.LEFT,
-                anchor=MSO_ANCHOR.TOP, spacing=None, italic=False):
+                anchor=MSO_ANCHOR.TOP, spacing=None, italic=False, runs=None):
     tb, tf = textbox(slide, x, y, w, h, anchor=anchor)
     p = tf.paragraphs[0]
     p.alignment = align
     _para_format(p, size)
-    _write_runs(p, [Run(text, bold=bold, italic=italic)], size, color, color)
+    _write_runs(p, runs or [Run(text, bold=bold, italic=italic)], size, color, color)
     if spacing:
         for r in p.runs:
             r._r.get_or_add_rPr().set("spc", str(int(spacing * 100)))
@@ -713,14 +719,16 @@ class Deck:
     def header(self, s, title, kicker):
         """Kicker and title; returns where the body may start."""
         if kicker:
-            simple_text(s, kicker.upper(), MX, KICKER_Y, CONTENT_W, Inches(0.3), 11, ACCENT,
+            simple_text(s, kicker.replace("`", "").upper(), MX, KICKER_Y, CONTENT_W, Inches(0.3), 11, ACCENT,
                         bold=True, spacing=1.2)
+        runs = title_runs(title)
         for size in (28, 25, 22):
-            n = count_lines([Run(title, bold=True)], size, CONTENT_W)
+            n = count_lines(runs, size, CONTENT_W)
             if n == 1:
                 break
         h = n * size * LINE * EMU_PT
-        simple_text(s, title, MX, TITLE_Y, CONTENT_W, h + Inches(0.05), size, INK, bold=True)
+        simple_text(s, title, MX, TITLE_Y, CONTENT_W, h + Inches(0.05), size, INK, bold=True,
+                    runs=runs)
         rule_y = TITLE_Y + h + Inches(0.12)
         line = s.shapes.add_connector(1, Emu(int(MX)), Emu(int(rule_y)), Emu(int(MX + Inches(1.2))),
                                       Emu(int(rule_y)))
@@ -954,7 +962,7 @@ def main():
             deck.part_slide(item[1])
             continue
         _, title, diag, on, notes = item
-        m = re.match(r"(\d+)\s+[—–-]\s+(.*)", title)
+        m = re.match(r"(\d+[a-z]?)\s+[—–-]\s+(.*)", title)   # 21b follows 21
         number, name = (m.group(1), m.group(2)) if m else ("", title)
         deck.content_slide(name, number, on, notes)
         if diag and diag not in seen and os.path.isdir(diagdir):
