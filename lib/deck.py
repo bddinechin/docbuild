@@ -962,7 +962,7 @@ def main():
             deck.part_slide(item[1])
             continue
         _, title, diag, on, notes = item
-        m = re.match(r"(\d+[a-z]?)\s+[—–-]\s+(.*)", title)   # 21b follows 21
+        m = re.match(r"([A-Z]?\d+[a-z]?)\s+[—–-]\s+(.*)", title)   # 21b follows 21; A1 opens a lettered part
         number, name = (m.group(1), m.group(2)) if m else ("", title)
         deck.content_slide(name, number, on, notes)
         if diag and diag not in seen and os.path.isdir(diagdir):
