@@ -113,20 +113,41 @@ DECK_SYNTAX_DIR="$SYNDIR" DECK_HIGHLIGHT_STYLE="${SLIDES_HIGHLIGHT_STYLE:-}" \
 
 # LibreOffice gets a profile of its own: a desktop session holding the default profile would
 # otherwise swallow the conversion request and exit 0 with nothing written.
-export_pdf () {  # $1 = filter spec, $2 = output name
+#
+# The notes PDF is the same export with two PDF filter settings on, and they are set in a second
+# profile rather than passed on the command line. A JSON filter option after `pdf:` is read only
+# from LibreOffice 7.4; 7.3 ignores it without a word and exports the slides, so the "notes" PDF
+# came out a copy of the slide PDF. The profile's settings are read by every version.
+mkdir -p "$TMP/notes-profile/user"
+cat > "$TMP/notes-profile/user/registrymodifications.xcu" <<'XCU'
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Common/Filter/PDF/Export"><prop oor:name="ExportNotesPages" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Office.Common/Filter/PDF/Export"><prop oor:name="ExportOnlyNotesPages" oor:op="fuse"><value>true</value></prop></item>
+</oor:items>
+XCU
+export_pdf () {  # $1 = profile directory, $2 = output name
   local dir="$TMP/out$RANDOM"
   mkdir -p "$dir"
-  "$SOFFICE" -env:UserInstallation="file://$TMP/profile" --headless \
-    --convert-to "$1" --outdir "$dir" "$TMP/$PPTX" >"$TMP/soffice.log" 2>&1 || true
+  "$SOFFICE" -env:UserInstallation="file://$1" --headless \
+    --convert-to pdf --outdir "$dir" "$TMP/$PPTX" >"$TMP/soffice.log" 2>&1 || true
   if [[ ! -s "$dir/${PPTX%.pptx}.pdf" ]]; then
     echo "build-deck.sh: LibreOffice export failed:" >&2; sed 's/^/  /' "$TMP/soffice.log" >&2
     exit 1
   fi
   mv "$dir/${PPTX%.pptx}.pdf" "$PDF_DIR/$2"
 }
-export_pdf pdf "${NAME}_$STAMP.pdf"
-export_pdf 'pdf:impress_pdf_Export:{"ExportNotesPages":{"type":"boolean","value":"true"},"ExportOnlyNotesPages":{"type":"boolean","value":"true"}}' \
-  "${NAME}_notes_$STAMP.pdf"
+export_pdf "$TMP/profile" "${NAME}_$STAMP.pdf"
+export_pdf "$TMP/notes-profile" "${NAME}_notes_$STAMP.pdf"
+# A notes page is portrait and a slide landscape, so a notes PDF whose first page is landscape is
+# the slides again: refuse it rather than circulate it.
+if command -v pdfinfo >/dev/null; then
+  read -r w h < <(pdfinfo "$PDF_DIR/${NAME}_notes_$STAMP.pdf" | awk '/^Page size/ {print $3, $5; exit}')
+  if [[ -n "${w:-}" ]] && awk -v w="$w" -v h="$h" 'BEGIN { exit !(w > h) }'; then
+    echo "build-deck.sh: LibreOffice exported slides, not notes pages, for the notes PDF" >&2
+    rm -f "$PDF_DIR/${NAME}_notes_$STAMP.pdf"; exit 1
+  fi
+fi
 mv "$TMP/$PPTX" "$PPTX_DIR/$PPTX"
 
 # Two manifests when the directories differ, one when they are the same: record and prune each
