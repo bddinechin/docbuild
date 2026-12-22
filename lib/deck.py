@@ -124,6 +124,14 @@ class Run:
         return Run(text, self.bold, self.italic, self.code, self.link, self.sup, self.sub)
 
 
+# A slide's footnotes, collected by runs_of as it meets pandoc Note inlines: each is marked in
+# the text with a Unicode superscript digit (a raised run is not reliably raised once LibreOffice
+# exports the PDF) and drawn by content_slide in small type above the footer.
+FOOTNOTES = []
+FOOTNOTE_SIZE = 18
+_SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
 def runs_of(inlines, bold=False, italic=False, link=None, sup=False, sub=False):
     out = []
 
@@ -164,7 +172,16 @@ def runs_of(inlines, bold=False, italic=False, link=None, sup=False, sub=False):
             out += runs_of(c[1] if t == "Span" else c[1], bold, italic, link, sup, sub)
         elif t == "Image":
             out += runs_of(c[1], bold, italic, link, sup, sub)
-        # RawInline, Note: nothing on a slide
+        elif t == "Note":
+            runs = []
+            for b in c:
+                if b["t"] in ("Plain", "Para"):
+                    if runs:
+                        runs.append(Run(" "))
+                    runs += runs_of(b["c"])
+            FOOTNOTES.append(runs)
+            add(str(len(FOOTNOTES)).translate(_SUPERSCRIPT))
+        # RawInline: nothing on a slide
     return out
 
 
@@ -326,7 +343,7 @@ class Bullets:
             h += count_lines(runs, s, w) * s * LINE + s * BULLET_GAP
         return h * EMU_PT
 
-    def draw(self, slide, x, y, width, size):
+    def draw(self, slide, x, y, width, size, color=BODY):
         h = self.height(size, width)
         _, tf = textbox(slide, x, y, width, h + Inches(0.1))
         first = True
@@ -340,7 +357,7 @@ class Bullets:
             else:
                 _bullet(p, "▪" if level == 0 else "–", ACCENT if level == 0 else MUTED,
                         INDENT[min(level, 1)])
-            _write_runs(p, runs, s)
+            _write_runs(p, runs, s, color, color if color != BODY else INK)
         return h
 
 
@@ -799,9 +816,18 @@ class Deck:
         s = self.new()
         top = self.header(s, title, self.part)
         self.footer(s, number)
+        FOOTNOTES.clear()
         body = blocks_to_body(blocks)
+        bottom = BODY_BOTTOM
+        if FOOTNOTES:
+            notes_box = Bullets([(-1, [Run(str(i + 1).translate(_SUPERSCRIPT) + " ")] + runs)
+                                 for i, runs in enumerate(FOOTNOTES)])
+            h = notes_box.height(FOOTNOTE_SIZE, CONTENT_W)
+            bottom = BODY_BOTTOM - h - BLOCK_GAP
+            notes_box.draw(s, MX, BODY_BOTTOM - h, CONTENT_W, FOOTNOTE_SIZE, color=MUTED)
         if body:
-            self.layout_body(s, body, top)
+            self.layout_body(s, body, top, bottom)
+        FOOTNOTES.clear()
         self.notes(s, notes)
 
     def figure_slide(self, title, svg, label):
@@ -813,8 +839,8 @@ class Deck:
 
     # -- body layout: the largest size at which everything fits --
 
-    def layout_body(self, s, body, top):
-        avail = BODY_BOTTOM - top
+    def layout_body(self, s, body, top, bottom=BODY_BOTTOM):
+        avail = bottom - top
         gaps = BLOCK_GAP * (len(body) - 1)
 
         def total(size, width):
