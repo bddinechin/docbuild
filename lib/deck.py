@@ -849,6 +849,21 @@ class Deck:
         size = next((sz for sz in range(BODY_MAX, BODY_MIN - 1, -1)
                      if total(sz, CONTENT_W) <= avail), BODY_MIN)
 
+        # A narrow listing followed by its bullets reads larger side by side: the code column
+        # takes the width its longest line needs at the body size, the bullets the rest.
+        if (len(body) == 2 and isinstance(body[0], Code) and isinstance(body[1], Bullets)):
+            gap = Inches(0.4)
+            adv = text_width("M", 1000, mono=True) / 1000
+            for sz in range(BODY_MAX, size, -1):
+                cw = adv * body[0].cols * (sz - 1) / SAFETY * 1.01 + 2 * Code.PAD
+                bw = CONTENT_W - cw - gap
+                if cw > 0.6 * CONTENT_W or bw < 0.3 * CONTENT_W:
+                    continue
+                if body[0].height(sz, cw) <= avail and body[1].height(sz, bw) <= avail:
+                    body[0].draw(s, MX, top, cw, sz)
+                    body[1].draw(s, MX + cw + gap, top, bw, sz)
+                    return
+
         # A long list of short items reads better, and larger, in two columns.
         if len(body) == 1 and isinstance(body[0], Bullets) and len(body[0].items) >= 9:
             colw = (CONTENT_W - Inches(0.5)) / 2
